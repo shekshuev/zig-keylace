@@ -1,8 +1,14 @@
 const std = @import("std");
+const builtin = @import("builtin");
 
 const Secret = @import("secret.zig").Secret;
 
 const testing = std.testing;
+
+const readPlatform = switch (builtin.os.tag) {
+    .macos => @import("backend/macos.zig").read,
+    else => @compileError("this operating system not supported"),
+};
 
 pub const StoreError = error{
     ReadError,
@@ -26,9 +32,8 @@ pub const Store = struct {
     }
 
     pub fn read(self: *Store, key: []const u8) StoreError!Secret {
-        _ = self;
         try validateString(key);
-        return error.NotImplemented;
+        return readPlatform(self.namespace, key);
     }
 
     pub fn readInto(self: *Store, key: []const u8, out: []u8) StoreError!ReadIntoResult {
