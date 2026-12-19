@@ -22,7 +22,11 @@ pub const Store = struct {
     }
 
     pub fn readInto(self: *Store, key: []const u8, out: []u8) StoreError!ReadIntoResult {
-        var secret = try self.read(key);
+        return readIntoWith(self, key, out);
+    }
+
+    fn readIntoWith(reader: anytype, key: []const u8, out: []u8) StoreError!ReadIntoResult {
+        var secret = try reader.read(key);
         defer secret.deinit();
         return copy(secret.bytes(), out);
     }
@@ -60,4 +64,33 @@ test "copy leaves a too small buffer untouched" {
     try testing.expectEqual(.buffer_too_small, std.meta.activeTag(result));
     try testing.expectEqual(3, result.buffer_too_small);
     try testing.expectEqualSlices(u8, &buffer, &[_]u8{ 0x00, 0x00 });
+}
+
+test "readInto releases the secret when the buffer is too small" {
+    const MockReader = struct {
+        payload: []const u8,
+        release_count: *usize,
+
+        fn read(self: *const @This(), _: []const u8) StoreError!Secret {
+            return Secret.init(self.payload, self.release_count, release);
+        }
+
+        fn release(origin: *const anyopaque) void {
+            const count: *usize = @ptrCast(@alignCast(@constCast(origin)));
+            count.* += 1;
+        }
+    };
+
+    const payload = [_]u8{ 0x41, 0x00, 0xff };
+    var release_count: usize = 0;
+    const reader = MockReader{ .payload = &payload, .release_count = &release_count };
+    const original_buffer = [_]u8{ 0xaa, 0xbb };
+    var buffer = original_buffer;
+
+    const result = try Store.readIntoWith(&reader, "test", &buffer);
+
+    try testing.expectEqual(.buffer_too_small, std.meta.activeTag(result));
+    try testing.expectEqual(payload.len, result.buffer_too_small);
+    try testing.expectEqualSlices(u8, &original_buffer, &buffer);
+    try testing.expectEqual(@as(usize, 1), release_count);
 }

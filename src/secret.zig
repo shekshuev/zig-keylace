@@ -1,3 +1,7 @@
+const std = @import("std");
+
+const testing = std.testing;
+
 pub const Secret = struct {
     data: []const u8,
     origin: *const anyopaque,
@@ -23,3 +27,22 @@ pub const Secret = struct {
         self.release(self.origin);
     }
 };
+
+fn release_test(p: *const anyopaque) void {
+    const counter: *u32 = @ptrCast(@alignCast(@constCast(p)));
+    counter.* += 1;
+}
+
+test "secret calls release fn on deinit" {
+    const payload = [_]u8{ 0x41, 0x00, 0xff };
+    var counter: u32 = 0;
+
+    var secret = Secret.init(&payload, &counter, &release_test);
+
+    try testing.expectEqual(&payload, secret.bytes());
+    try testing.expectEqual(@as(u32, 0), counter);
+
+    secret.deinit();
+
+    try testing.expectEqual(@as(u32, 1), counter);
+}
