@@ -7,6 +7,7 @@ const testing = std.testing;
 pub const StoreError = error{
     ReadError,
     NotImplemented,
+    InvalidIdentifier,
 };
 
 const ReadIntoResult = union(enum) {
@@ -15,14 +16,29 @@ const ReadIntoResult = union(enum) {
 };
 
 pub const Store = struct {
+    namespace: []const u8,
+
+    pub fn init(namespace: []const u8) StoreError!Store {
+        try validateString(namespace);
+        return .{
+            .namespace = namespace,
+        };
+    }
+
     pub fn read(self: *Store, key: []const u8) StoreError!Secret {
         _ = self;
-        _ = key;
+        try validateString(key);
         return error.NotImplemented;
     }
 
     pub fn readInto(self: *Store, key: []const u8, out: []u8) StoreError!ReadIntoResult {
         return readIntoWith(self, key, out);
+    }
+
+    fn validateString(input: []const u8) StoreError!void {
+        if (input.len == 0 or !std.unicode.utf8ValidateSlice(input) or std.mem.findScalar(u8, input, 0) != null) {
+            return error.InvalidIdentifier;
+        }
     }
 
     fn readIntoWith(reader: anytype, key: []const u8, out: []u8) StoreError!ReadIntoResult {
@@ -93,4 +109,18 @@ test "readInto releases the secret when the buffer is too small" {
     try testing.expectEqual(payload.len, result.buffer_too_small);
     try testing.expectEqualSlices(u8, &original_buffer, &buffer);
     try testing.expectEqual(@as(usize, 1), release_count);
+}
+
+test "store raises InvalidIdentifier on key with zero byte" {
+    var store: Store = try Store.init("com.test.namespace");
+    try testing.expectError(error.InvalidIdentifier, store.read("abc\x00def"));
+}
+
+test "store raises InvalidIdentifier on empty key" {
+    var store: Store = try Store.init("com.test.namespace");
+    try testing.expectError(error.InvalidIdentifier, store.read(""));
+}
+
+test "store raises InvalidIdentifier on empty namespace" {
+    try testing.expectError(error.InvalidIdentifier, Store.init(""));
 }
