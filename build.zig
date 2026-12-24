@@ -7,6 +7,11 @@ pub fn build(b: *std.Build) void {
         .target = target,
     });
 
+    if (target.result.os.tag == .macos) {
+        mod.linkFramework("Security", .{});
+        mod.linkFramework("CoreFoundation", .{});
+    }
+
     const mod_tests = b.addTest(.{
         .root_module = mod,
     });

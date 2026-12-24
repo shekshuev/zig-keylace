@@ -1,12 +1,13 @@
-const std = @import("std");
 const builtin = @import("builtin");
+const std = @import("std");
 
+const macos = @import("backend/macos.zig");
 const Secret = @import("secret.zig").Secret;
 
 const testing = std.testing;
 
 const readPlatform = switch (builtin.os.tag) {
-    .macos => @import("backend/macos.zig").read,
+    .macos => macos.read,
     else => @compileError("this operating system not supported"),
 };
 
@@ -14,6 +15,8 @@ pub const StoreError = error{
     ReadError,
     NotImplemented,
     InvalidIdentifier,
+    SizeTooBig,
+    NotFound,
 };
 
 const ReadIntoResult = union(enum) {
