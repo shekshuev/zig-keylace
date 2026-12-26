@@ -6,13 +6,21 @@ const Secret = @import("secret.zig").Secret;
 
 const testing = std.testing;
 
+const platformErrorMsg = "this operation system not supported";
+
 const readPlatform = switch (builtin.os.tag) {
     .macos => macos.read,
-    else => @compileError("this operating system not supported"),
+    else => @compileError(platformErrorMsg),
+};
+
+const writePlatform = switch (builtin.os.tag) {
+    .macos => macos.write,
+    else => @compileError(platformErrorMsg),
 };
 
 pub const StoreError = error{
     ReadError,
+    WriteError,
     NotImplemented,
     InvalidIdentifier,
     SizeTooBig,
@@ -41,6 +49,11 @@ pub const Store = struct {
 
     pub fn readInto(self: *Store, key: []const u8, out: []u8) StoreError!ReadIntoResult {
         return readIntoWith(self, key, out);
+    }
+
+    pub fn write(self: *Store, key: []const u8, value: []const u8) StoreError!void {
+        try validateString(key);
+        return writePlatform(self.namespace, key, value);
     }
 
     fn validateString(input: []const u8) StoreError!void {
