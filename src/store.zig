@@ -2,6 +2,7 @@ const builtin = @import("builtin");
 const std = @import("std");
 
 const macos = @import("backend/macos.zig");
+const errors = @import("errors.zig");
 const Secret = @import("secret.zig").Secret;
 
 const testing = std.testing;
@@ -18,13 +19,9 @@ const writePlatform = switch (builtin.os.tag) {
     else => @compileError(platformErrorMsg),
 };
 
-pub const StoreError = error{
-    ReadError,
-    WriteError,
-    NotImplemented,
-    InvalidIdentifier,
-    SizeTooBig,
-    NotFound,
+const removePlatform = switch (builtin.os.tag) {
+    .macos => macos.remove,
+    else => @compileError(platformErrorMsg),
 };
 
 const ReadIntoResult = union(enum) {
@@ -35,34 +32,39 @@ const ReadIntoResult = union(enum) {
 pub const Store = struct {
     namespace: []const u8,
 
-    pub fn init(namespace: []const u8) StoreError!Store {
+    pub fn init(namespace: []const u8) errors.InitError!Store {
         try validateString(namespace);
         return .{
             .namespace = namespace,
         };
     }
 
-    pub fn read(self: *Store, key: []const u8) StoreError!Secret {
+    pub fn read(self: *Store, key: []const u8) errors.ReadError!Secret {
         try validateString(key);
         return readPlatform(self.namespace, key);
     }
 
-    pub fn readInto(self: *Store, key: []const u8, out: []u8) StoreError!ReadIntoResult {
+    pub fn readInto(self: *Store, key: []const u8, out: []u8) errors.ReadError!ReadIntoResult {
         return readIntoWith(self, key, out);
     }
 
-    pub fn write(self: *Store, key: []const u8, value: []const u8) StoreError!void {
+    pub fn write(self: *Store, key: []const u8, value: []const u8) errors.WriteError!void {
         try validateString(key);
         return writePlatform(self.namespace, key, value);
     }
 
-    fn validateString(input: []const u8) StoreError!void {
+    pub fn remove(self: *Store, key: []const u8) errors.RemoveError!void {
+        try validateString(key);
+        return removePlatform(self.namespace, key);
+    }
+
+    fn validateString(input: []const u8) errors.InitError!void {
         if (input.len == 0 or !std.unicode.utf8ValidateSlice(input) or std.mem.findScalar(u8, input, 0) != null) {
             return error.InvalidIdentifier;
         }
     }
 
-    fn readIntoWith(reader: anytype, key: []const u8, out: []u8) StoreError!ReadIntoResult {
+    fn readIntoWith(reader: anytype, key: []const u8, out: []u8) errors.ReadError!ReadIntoResult {
         var secret = try reader.read(key);
         defer secret.deinit();
         return copy(secret.bytes(), out);
@@ -108,7 +110,7 @@ test "readInto releases the secret when the buffer is too small" {
         payload: []const u8,
         release_count: *usize,
 
-        fn read(self: *const @This(), _: []const u8) StoreError!Secret {
+        fn read(self: *const @This(), _: []const u8) errors.ReadError!Secret {
             return Secret.init(self.payload, self.release_count, release);
         }
 
