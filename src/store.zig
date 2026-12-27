@@ -1,7 +1,9 @@
 const builtin = @import("builtin");
 const std = @import("std");
 
+const linux = @import("backend/linux.zig");
 const macos = @import("backend/macos.zig");
+const windows = @import("backend/windows.zig");
 const errors = @import("errors.zig");
 const Secret = @import("secret.zig").Secret;
 
@@ -11,16 +13,22 @@ const platformErrorMsg = "this operation system not supported";
 
 const readPlatform = switch (builtin.os.tag) {
     .macos => macos.read,
+    .linux => linux.read,
+    .windows => windows.read,
     else => @compileError(platformErrorMsg),
 };
 
 const writePlatform = switch (builtin.os.tag) {
     .macos => macos.write,
+    .linux => linux.write,
+    .windows => windows.write,
     else => @compileError(platformErrorMsg),
 };
 
 const removePlatform = switch (builtin.os.tag) {
     .macos => macos.remove,
+    .linux => linux.remove,
+    .windows => windows.remove,
     else => @compileError(platformErrorMsg),
 };
 
