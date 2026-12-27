@@ -12,6 +12,10 @@ pub fn build(b: *std.Build) void {
         mod.linkFramework("CoreFoundation", .{});
     }
 
+    if (target.result.os.tag == .linux) {
+        mod.linkSystemLibrary("libsecret-1", .{});
+    }
+
     const mod_tests = b.addTest(.{
         .root_module = mod,
     });
