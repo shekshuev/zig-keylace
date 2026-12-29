@@ -44,6 +44,7 @@ const SecretValue = opaque {};
 const GHashTable = opaque {};
 const GHashFunc = *const fn (*const anyopaque) callconv(.c) c_uint;
 const GEqualFunc = *const fn (*const anyopaque, *const anyopaque) callconv(.c) c_int;
+const GDestroyNotify = *const fn (*anyopaque) callconv(.c) void;
 
 extern "c" fn secret_password_storev_binary_sync(
     schema: *const SecretSchema,
@@ -73,27 +74,115 @@ extern "c" fn g_error_free(err: *GError) void;
 extern "c" fn secret_value_new(secret: [*]const u8, length: isize, content_type: [*:0]const u8) *SecretValue;
 extern "c" fn secret_value_get(value: *SecretValue, length: *usize) [*]const u8;
 extern "c" fn secret_value_unref(value: *anyopaque) void;
-extern "c" fn g_hash_table_new(hash_func: GHashFunc, key_equal_func: GEqualFunc) *GHashTable;
+extern "c" fn g_hash_table_new_full(
+    hash_func: GHashFunc,
+    key_equal_func: GEqualFunc,
+    key_destroy_func: ?GDestroyNotify,
+    value_destroy_func: ?GDestroyNotify,
+) *GHashTable;
 extern "c" fn g_str_equal(v1: *const anyopaque, v2: *const anyopaque) c_int;
 extern "c" fn g_str_hash(v: *const anyopaque) c_uint;
 extern "c" fn g_hash_table_insert(hash_table: *GHashTable, key: *anyopaque, value: *anyopaque) c_int;
 extern "c" fn g_hash_table_unref(hash_table: *GHashTable) void;
+extern "c" fn g_strndup(str: [*]const u8, n: usize) [*:0]u8;
+extern "c" fn g_free(mem: *anyopaque) void;
+
+fn makeAttributes() [32]SecretSchemaAttribute {
+    const namespace: SecretSchemaAttribute = .{ .name = "namespace", .type = .string };
+    const key: SecretSchemaAttribute = .{ .name = "key", .type = .string };
+    const other: SecretSchemaAttribute = .{ .name = null, .type = .string };
+    return [2]SecretSchemaAttribute{ namespace, key } ++ ([_]SecretSchemaAttribute{other} ** 30);
+}
+
+fn makeAttributesTable(namespace: []const u8, key: []const u8) *GHashTable {
+    const c_namespace = g_strndup(namespace.ptr, namespace.len);
+    const c_key = g_strndup(key.ptr, key.len);
+    const hash_table = g_hash_table_new_full(
+        &g_str_hash,
+        &g_str_equal,
+        null,
+        &g_free,
+    );
+    _ = g_hash_table_insert(hash_table, @constCast("namespace"), c_namespace);
+    _ = g_hash_table_insert(hash_table, @constCast("key"), c_key);
+    return hash_table;
+}
+
+const schema: SecretSchema = .{
+    .name = "org.keylace.Secret.v1",
+    .flags = .none,
+    .attributes = makeAttributes(),
+};
 
 pub fn read(namespace: []const u8, key: []const u8) errors.LookupError!Secret {
-    _ = namespace;
-    _ = key;
-    return errors.LookupError.BackendFailure;
+    const table = makeAttributesTable(namespace, key);
+    defer g_hash_table_unref(table);
+    var err: ?*GError = null;
+    const value = secret_password_lookupv_binary_sync(
+        &schema,
+        table,
+        null,
+        &err,
+    );
+    if (err) |unwrapped| {
+        g_error_free(unwrapped);
+        return errors.BackendError.BackendFailure;
+    }
+    const secret_value = value orelse return errors.LookupError.NotFound;
+    var size: usize = 0;
+    const result = secret_value_get(secret_value, &size);
+    return Secret{
+        .data = result[0..size],
+        .origin = secret_value,
+        .release = &release,
+    };
 }
 
 pub fn write(namespace: []const u8, key: []const u8, value: []const u8) errors.BackendError!void {
-    _ = namespace;
-    _ = key;
-    _ = value;
-    return errors.BackendError.BackendFailure;
+    const size = std.math.cast(isize, value.len) orelse return errors.BackendError.SizeTooBig;
+    const table = makeAttributesTable(namespace, key);
+    defer g_hash_table_unref(table);
+    const secret_value = secret_value_new(value.ptr, size, "application/octet-stream");
+    defer secret_value_unref(secret_value);
+    var err: ?*GError = null;
+    const res = secret_password_storev_binary_sync(
+        &schema,
+        table,
+        null,
+        "Keylace".ptr,
+        secret_value,
+        null,
+        &err,
+    );
+    if (err) |unwrapped| {
+        g_error_free(unwrapped);
+        return errors.BackendError.BackendFailure;
+    }
+    if (res == 0) {
+        return errors.BackendError.BackendFailure;
+    }
 }
 
 pub fn remove(namespace: []const u8, key: []const u8) errors.LookupError!void {
-    _ = namespace;
-    _ = key;
-    return errors.LookupError.BackendFailure;
+    const table = makeAttributesTable(namespace, key);
+    defer g_hash_table_unref(table);
+    var err: ?*GError = null;
+    const res = secret_password_clearv_sync(
+        &schema,
+        table,
+        null,
+        &err,
+    );
+    if (err) |unwrapped| {
+        g_error_free(unwrapped);
+        return errors.BackendError.BackendFailure;
+    }
+    if (res == 0) {
+        // TODO: think about locked records
+        return errors.LookupError.NotFound;
+    }
+}
+
+fn release(p: *const anyopaque) void {
+    secret_value_unref(@constCast(p));
 }

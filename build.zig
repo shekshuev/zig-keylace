@@ -14,6 +14,7 @@ pub fn build(b: *std.Build) void {
 
     if (target.result.os.tag == .linux) {
         mod.linkSystemLibrary("libsecret-1", .{});
+        mod.link_libc = true;
     }
 
     const mod_tests = b.addTest(.{
