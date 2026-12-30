@@ -87,6 +87,43 @@ extern "c" fn g_hash_table_unref(hash_table: *GHashTable) void;
 extern "c" fn g_strndup(str: [*]const u8, n: usize) [*:0]u8;
 extern "c" fn g_free(mem: *anyopaque) void;
 
+const SecretService = struct {
+    fn read(_: @This(), table: *GHashTable, err: *?*GError) ?*SecretValue {
+        return secret_password_lookupv_binary_sync(
+            &schema,
+            table,
+            null,
+            err,
+        );
+    }
+
+    fn store(
+        _: @This(),
+        secret_value: *SecretValue,
+        table: *GHashTable,
+        err: *?*GError,
+    ) c_int {
+        return secret_password_storev_binary_sync(
+            &schema,
+            table,
+            null,
+            "Keylace".ptr,
+            secret_value,
+            null,
+            err,
+        );
+    }
+
+    fn clear(_: @This(), table: *GHashTable, err: *?*GError) c_int {
+        return secret_password_clearv_sync(
+            &schema,
+            table,
+            null,
+            err,
+        );
+    }
+};
+
 fn makeAttributes() [32]SecretSchemaAttribute {
     const namespace: SecretSchemaAttribute = .{ .name = "namespace", .type = .string };
     const key: SecretSchemaAttribute = .{ .name = "key", .type = .string };
@@ -115,15 +152,14 @@ const schema: SecretSchema = .{
 };
 
 pub fn read(namespace: []const u8, key: []const u8) errors.LookupError!Secret {
+    return readWith(SecretService{}, namespace, key);
+}
+
+fn readWith(api: anytype, namespace: []const u8, key: []const u8) errors.LookupError!Secret {
     const table = makeAttributesTable(namespace, key);
     defer g_hash_table_unref(table);
     var err: ?*GError = null;
-    const value = secret_password_lookupv_binary_sync(
-        &schema,
-        table,
-        null,
-        &err,
-    );
+    const value = api.read(table, &err);
     if (err) |unwrapped| {
         g_error_free(unwrapped);
         return errors.BackendError.BackendFailure;
@@ -139,21 +175,17 @@ pub fn read(namespace: []const u8, key: []const u8) errors.LookupError!Secret {
 }
 
 pub fn write(namespace: []const u8, key: []const u8, value: []const u8) errors.BackendError!void {
+    return writeWith(SecretService{}, namespace, key, value);
+}
+
+fn writeWith(api: anytype, namespace: []const u8, key: []const u8, value: []const u8) errors.BackendError!void {
     const size = std.math.cast(isize, value.len) orelse return errors.BackendError.SizeTooBig;
     const table = makeAttributesTable(namespace, key);
     defer g_hash_table_unref(table);
     const secret_value = secret_value_new(value.ptr, size, "application/octet-stream");
     defer secret_value_unref(secret_value);
     var err: ?*GError = null;
-    const res = secret_password_storev_binary_sync(
-        &schema,
-        table,
-        null,
-        "Keylace".ptr,
-        secret_value,
-        null,
-        &err,
-    );
+    const res = api.store(secret_value, table, &err);
     if (err) |unwrapped| {
         g_error_free(unwrapped);
         return errors.BackendError.BackendFailure;
@@ -164,15 +196,14 @@ pub fn write(namespace: []const u8, key: []const u8, value: []const u8) errors.B
 }
 
 pub fn remove(namespace: []const u8, key: []const u8) errors.LookupError!void {
+    return removeWith(SecretService{}, namespace, key);
+}
+
+fn removeWith(api: anytype, namespace: []const u8, key: []const u8) errors.LookupError!void {
     const table = makeAttributesTable(namespace, key);
     defer g_hash_table_unref(table);
     var err: ?*GError = null;
-    const res = secret_password_clearv_sync(
-        &schema,
-        table,
-        null,
-        &err,
-    );
+    const res = api.clear(table, &err);
     if (err) |unwrapped| {
         g_error_free(unwrapped);
         return errors.BackendError.BackendFailure;
