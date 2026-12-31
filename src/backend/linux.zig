@@ -42,6 +42,7 @@ const GError = extern struct {
 const GCancellable = opaque {};
 const SecretValue = opaque {};
 const GHashTable = opaque {};
+const GQuark = u32;
 const GHashFunc = *const fn (*const anyopaque) callconv(.c) c_uint;
 const GEqualFunc = *const fn (*const anyopaque, *const anyopaque) callconv(.c) c_int;
 const GDestroyNotify = *const fn (*anyopaque) callconv(.c) void;
@@ -84,8 +85,11 @@ extern "c" fn g_str_equal(v1: *const anyopaque, v2: *const anyopaque) c_int;
 extern "c" fn g_str_hash(v: *const anyopaque) c_uint;
 extern "c" fn g_hash_table_insert(hash_table: *GHashTable, key: *anyopaque, value: *anyopaque) c_int;
 extern "c" fn g_hash_table_unref(hash_table: *GHashTable) void;
+extern "c" fn g_hash_table_lookup(hash_table: *GHashTable, key: *const anyopaque) ?*anyopaque;
 extern "c" fn g_strndup(str: [*]const u8, n: usize) [*:0]u8;
 extern "c" fn g_free(mem: *anyopaque) void;
+extern "c" fn g_error_new_literal(domain: GQuark, code: c_int, message: [*:0]const u8) *GError;
+extern "c" fn g_quark_from_static_string(string: [*:0]const u8) GQuark;
 
 const SecretService = struct {
     fn read(_: @This(), table: *GHashTable, err: *?*GError) ?*SecretValue {
@@ -216,4 +220,103 @@ fn removeWith(api: anytype, namespace: []const u8, key: []const u8) errors.Looku
 
 fn release(p: *const anyopaque) void {
     secret_value_unref(@constCast(p));
+}
+
+test "read returns NotFound for a missing item" {
+    const MockSecretService = struct {
+        fn read(_: @This(), _: *GHashTable, _: *?*GError) ?*SecretValue {
+            return null;
+        }
+    };
+
+    try std.testing.expectError(
+        error.NotFound,
+        readWith(
+            MockSecretService{},
+            "com.example.keylace.test",
+            "missing",
+        ),
+    );
+}
+
+test "read returns BackendFailure on service error" {
+    const MockSecretService = struct {
+        fn read(_: @This(), _: *GHashTable, err: *?*GError) ?*SecretValue {
+            const quark = g_quark_from_static_string("keylace-test-error");
+            err.* = g_error_new_literal(quark, 1, "service unavailable");
+            return null;
+        }
+    };
+
+    try std.testing.expectError(
+        error.BackendFailure,
+        readWith(
+            MockSecretService{},
+            "com.example.keylace.test",
+            "missing",
+        ),
+    );
+}
+
+test "read returns the bytes from the matching item" {
+    const MockSecretService = struct {
+        const payload = [_]u8{ 0x41, 0x00, 0xFF, 0x42 };
+
+        fn read(_: @This(), _: *GHashTable, _: *?*GError) ?*SecretValue {
+            const secret_value = secret_value_new(
+                &payload,
+                payload.len,
+                "application/octet-stream",
+            );
+            return secret_value;
+        }
+    };
+
+    var res = try readWith(
+        MockSecretService{},
+        "com.example.keylace.test",
+        "existing",
+    );
+    defer res.deinit();
+    try std.testing.expectEqualSlices(u8, &MockSecretService.payload, res.bytes());
+}
+
+test "write stores the provided secret bytes" {
+    const MockSecretService = struct {
+        const payload = [_]u8{ 0x41, 0x00, 0xFF, 0x42 };
+        const namespace = "com.example.keylace.test";
+        const key = "some-key";
+
+        store_calls: usize = 0,
+        bytes_match: bool = false,
+        attributes_valid: bool = false,
+
+        fn attributeMatches(table: *GHashTable, name: [*:0]const u8, expected: []const u8) bool {
+            const ptr = g_hash_table_lookup(table, name) orelse return false;
+            const actual: [*:0]const u8 = @ptrCast(ptr);
+            return std.mem.eql(u8, expected, std.mem.span(actual));
+        }
+
+        fn store(self: *@This(), value: *SecretValue, table: *GHashTable, _: *?*GError) c_int {
+            var length: usize = 0;
+            const bytes = secret_value_get(value, &length);
+            self.bytes_match = std.mem.eql(u8, bytes[0..length], &payload);
+            self.store_calls += 1;
+            self.attributes_valid = attributeMatches(table, "namespace", namespace) and
+                attributeMatches(table, "key", key);
+            return 1;
+        }
+    };
+
+    var mock = MockSecretService{};
+
+    try writeWith(
+        &mock,
+        MockSecretService.namespace,
+        MockSecretService.key,
+        &MockSecretService.payload,
+    );
+    try std.testing.expectEqual(1, mock.store_calls);
+    try std.testing.expect(mock.bytes_match);
+    try std.testing.expect(mock.attributes_valid);
 }
