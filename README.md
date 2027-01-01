@@ -17,7 +17,7 @@ On Linux, `libsecret-1` development files must be installed so Zig can link it.
 
 Requires Zig 0.16.
 
-Fetch the repository with `zig fetch --save`, then wire up the module in `build.zig`:
+Fetch the repository with `zig fetch --save=keylace git+https://github.com/shekshuev/zig-keylace.git`, then wire up the module in `build.zig`:
 
 ```zig
 const keylace = b.dependency("keylace", .{
