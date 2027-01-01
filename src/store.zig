@@ -32,7 +32,7 @@ const removePlatform = switch (builtin.os.tag) {
     else => @compileError(platformErrorMsg),
 };
 
-const ReadIntoResult = union(enum) {
+pub const ReadIntoResult = union(enum) {
     written: usize,
     buffer_too_small: usize,
 };

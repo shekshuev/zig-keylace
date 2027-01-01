@@ -7,6 +7,8 @@ pub const ReadError = errors.ReadError;
 pub const RemoveError = errors.RemoveError;
 pub const WriteError = errors.WriteError;
 pub const Store = store_mod.Store;
+pub const Secret = secret_mod.Secret;
+pub const ReadIntoResult = store_mod.ReadIntoResult;
 
 test {
     _ = store_mod;
