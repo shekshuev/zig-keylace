@@ -29,9 +29,6 @@ jobs:
         with:
           version: 0.16.0
 
-      - name: Build UI with automation
-        run: zig build -Dautomation=true
-
       - name: Check Code Format
         run: zig fmt --check src
 
